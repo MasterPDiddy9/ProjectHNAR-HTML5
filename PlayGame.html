@@ -15,9 +15,30 @@
     #downloadProgressBytes { text-align: center; font-size: 12px; }
     #saveControls { margin-top: 8px; }
     #saveMessage { display: inline-block; margin-left: 8px; color: #ddd; }
+    #gameFileLoader { max-width: 760px; margin: 7vh auto 24px; padding: 28px; color: #f4f4f4; background: #20242b; border: 1px solid #505762; border-radius: 10px; text-align: center; }
+    #gameFileLoader h1 { margin: 0 0 12px; font-size: 26px; }
+    #gameFileLoader p { line-height: 1.5; }
+    #gameDropZone { margin: 20px 0; padding: 32px 16px; border: 2px dashed #7e8793; border-radius: 8px; background: #292e36; }
+    #gameDropZone.dragover { border-color: #69b5ff; background: #303d4a; }
+    #gameFileLoader button { margin: 5px; padding: 10px 16px; color: #fff; background: #2677bd; border: 0; border-radius: 5px; cursor: pointer; }
+    #gameFileLoader button:hover { background: #1d639f; }
+    #localGameStatus { display: block; min-height: 1.5em; margin-top: 10px; color: #d8d8d8; }
+    #gameFolderInput { display: none; }
   </style>
 </head>
 <body>
+  <section id="gameFileLoader" aria-labelledby="gameFileLoaderTitle">
+    <h1 id="gameFileLoaderTitle">Play Project HNAR</h1>
+    <p>For local play, drop the complete HTML5 build folder below or choose it from your computer. The launcher reads the game files from that folder instead of downloading them.</p>
+    <div id="gameDropZone" tabindex="0" role="button" aria-label="Drop the complete HTML5 build folder here">
+      <strong>Drop the complete HTML5 folder here</strong>
+      <div>Include the .data.gz, .data.js.gz, .wasm.gz, .js.gz, and UE4.js files.</div>
+    </div>
+    <input type="file" id="gameFolderInput" webkitdirectory directory multiple aria-label="Choose the HTML5 build folder">
+    <button type="button" id="chooseGameFolder">Choose HTML5 folder</button>
+    <button type="button" id="loadFromWeb">Load from GitHub</button>
+    <span id="localGameStatus" role="status" aria-live="polite">Choose a folder, drop it here, or load the web version.</span>
+  </section>
   <div class="wrapper" id="mainarea">
     <div class="alert alert-warning centered-axis-xy" style="min-height:20px;display:none" role="alert" id="compilingmessage">
       <div id="downloadProgressPanel">
@@ -43,7 +64,7 @@
       <span id="saveMessage" role="status" aria-live="polite"></span>
     </span>
   </div>
-  <p class="launcher-note">This launcher loads the game files from GitHub. Keep this file and an internet connection available while playing. If the game is too dark, go to Settings and turn Shadows to Low.</p>
+  <p class="launcher-note">Local mode reads the files from your HTML5 folder. Web mode loads them from GitHub. If the game is too dark, go to Settings and turn Shadows to Low.</p>
   <div class="texthalf text-normal jumbotron" id="logwindow" style="display:none"></div>
 
   <script>
@@ -219,12 +240,197 @@
       };
     });
 
-    (async function startGame() {
+    var localObjectUrls = new WeakMap();
+    var gameLaunchStarted = false;
+    var remoteAssetRoot = 'https://raw.githubusercontent.com/MasterPDiddy9/ProjectHNAR-HTML5/main/';
+
+    function normalizeLocalPath(path) {
+      path = String(path || '').replace(/\\/g, '/').split(/[?#]/)[0];
+      try {
+        if (/^(https?:|file:)/i.test(path)) path = new URL(path).pathname;
+        path = decodeURIComponent(path);
+      } catch (error) {}
+      path = path.replace(/^\/+/, '').toLowerCase();
+      var mainIndex = path.indexOf('/main/');
+      if (mainIndex !== -1) path = path.slice(mainIndex + 6);
+      return path;
+    }
+
+    function findLocalGameFile(path) {
+      var files = window.localGameFiles;
+      if (!files) return null;
+      var target = normalizeLocalPath(path);
+      var candidates = [target];
+      if (target === 'projecthnar-html5-shipping.ue4.js') candidates.push('projecthnar1-html5-shipping.ue4.js');
+      var slash = target.lastIndexOf('/');
+      if (slash !== -1) candidates.push(target.slice(slash + 1));
+      for (var c = 0; c < candidates.length; c++) {
+        var candidate = candidates[c];
+        if (files.has(candidate)) return files.get(candidate);
+        for (var entry of files.entries()) {
+          if (entry[0] === candidate || entry[0].endsWith('/' + candidate)) return entry[1];
+        }
+      }
+      return null;
+    }
+
+    window.findLocalGameFile = findLocalGameFile;
+
+    function localObjectUrl(file) {
+      if (!localObjectUrls.has(file)) localObjectUrls.set(file, URL.createObjectURL(file));
+      return localObjectUrls.get(file);
+    }
+
+    async function decompressLocalGzip(blob) {
+      if (typeof DecompressionStream !== 'function') throw new Error('This browser does not support local gzip files. Use a recent Chrome or Opera browser.');
+      return new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    }
+
+    window.loadLocalGameAsset = async function(url, responseType) {
+      var file = findLocalGameFile(url);
+      if (!file) throw new Error('Could not find this file in the selected game folder: ' + normalizeLocalPath(url).split('/').pop());
+      reportDownloadProgress(url, 0, file.size, false);
+      var bytes = /\.gz(?:[?#]|$)/i.test(url) ? await decompressLocalGzip(file) : await file.arrayBuffer();
+      if (/ProjectHNAR-HTML5-Shipping\.js\.gz(?:[?#]|$)/i.test(url)) {
+        var jsText = new TextDecoder().decode(bytes);
+        jsText = jsText.replace('if(freeBuffer)_free(buffer);_free(header_buffer)', 'if(freeBuffer&&typeof _free==="function")_free(buffer);if(typeof _free==="function")_free(header_buffer)');
+        jsText = jsText.replace(/Module\.HEAPU8/g, 'HEAPU8').replace(/Module\.HEAP32/g, 'HEAP32').replace(/Module\.HEAP8/g, 'HEAP8');
+        bytes = new TextEncoder().encode(jsText).buffer;
+      }
+      reportDownloadProgress(url, file.size, file.size, true);
+      return responseType === 'blob' ? new Blob([bytes]) : bytes;
+    };
+
+    window.loadLocalGameData = async function(url, responseType) {
+      var archive = findLocalGameFile('ProjectHNAR1-HTML5-Shipping.data.gz');
+      var compressed;
+      var total = 0;
+      if (archive) {
+        compressed = archive;
+        total = archive.size;
+      } else {
+        var chunks = [];
+        for (var i = 1; i <= 26; i++) {
+          var partName = 'ProjectHNAR-HTML5-Shipping.data.gz.part' + String(i).padStart(2, '0');
+          var part = findLocalGameFile(partName);
+          if (!part) throw new Error('The selected folder is missing ' + partName + '. Drop the full HTML5 build folder or a complete asset folder.');
+          chunks.push(part);
+          total += part.size;
+        }
+        compressed = new Blob(chunks);
+        reportDownloadProgress(url, 0, total, false);
+      }
+      if (archive) reportDownloadProgress(url, 0, total, false);
+      var bytes = await decompressLocalGzip(compressed);
+      if (archive) reportDownloadProgress(url, total, total, true);
+      return responseType === 'blob' ? new Blob([bytes]) : bytes;
+    };
+
+    async function collectDroppedEntry(entry) {
+      if (entry.isFile) {
+        return new Promise(function(resolve, reject) {
+          entry.file(function(file) { resolve([{ path: entry.fullPath || file.name, file: file }]); }, reject);
+        });
+      }
+      if (!entry.isDirectory) return [];
+      return new Promise(function(resolve, reject) {
+        var reader = entry.createReader();
+        var results = [];
+        function readBatch() {
+          reader.readEntries(async function(entries) {
+            if (!entries.length) return resolve(results);
+            try {
+              for (var child of entries) results.push.apply(results, await collectDroppedEntry(child));
+              readBatch();
+            } catch (error) { reject(error); }
+          }, reject);
+        }
+        readBatch();
+      });
+    }
+
+    function makeLocalFileMap(fileRecords) {
+      var files = new Map();
+      fileRecords.forEach(function(record) {
+        var file = record.file || record;
+        var path = record.path || file.webkitRelativePath || file.name;
+        files.set(normalizeLocalPath(path), file);
+      });
+      return files;
+    }
+
+    function startLocalGame(fileRecords) {
+      var files = makeLocalFileMap(fileRecords);
+      window.localGameFiles = files;
+      var required = [
+        'bootstrap/css/bootstrap.min.css', 'bootstrap/js/bootstrap.min.js',
+        'jquery/jquery-2.1.3.min.js', 'ProjectHNAR1-HTML5-Shipping.css',
+        'ProjectHNAR1-HTML5-Shipping.data.js.gz', 'ProjectHNAR1-HTML5-Shipping.UE4.js',
+        'ProjectHNAR-HTML5-Shipping.js.gz', 'ProjectHNAR-HTML5-Shipping.wasm.gz', 'Utility.js.gz'
+      ];
+      var missing = required.filter(function(path) { return !findLocalGameFile(path); });
+      if (!findLocalGameFile('ProjectHNAR1-HTML5-Shipping.data.gz') && !findLocalGameFile('ProjectHNAR-HTML5-Shipping.data.gz.part01')) missing.push('the game data archive or its numbered parts');
+      if (missing.length) {
+        window.localGameFiles = null;
+        document.getElementById('localGameStatus').textContent = 'That folder is missing: ' + missing.join(', ');
+        return;
+      }
+      startGame(files);
+    }
+
+    var folderPicker = document.getElementById('gameFolderInput');
+    var dropZone = document.getElementById('gameDropZone');
+    document.getElementById('chooseGameFolder').addEventListener('click', function() { folderPicker.click(); });
+    document.getElementById('loadFromWeb').addEventListener('click', function() { startGame(null); });
+    folderPicker.addEventListener('change', function() {
+      var records = Array.prototype.map.call(folderPicker.files || [], function(file) {
+        return { path: file.webkitRelativePath || file.name, file: file };
+      });
+      if (records.length) startLocalGame(records);
+    });
+    dropZone.addEventListener('click', function() { folderPicker.click(); });
+    dropZone.addEventListener('dragover', function(event) {
+      event.preventDefault();
+      dropZone.classList.add('dragover');
+    });
+    dropZone.addEventListener('dragleave', function() { dropZone.classList.remove('dragover'); });
+    dropZone.addEventListener('drop', async function(event) {
+      event.preventDefault();
+      dropZone.classList.remove('dragover');
+      var status = document.getElementById('localGameStatus');
+      status.textContent = 'Reading the dropped folder…';
+      try {
+        var records = [];
+        var items = Array.prototype.slice.call(event.dataTransfer.items || []);
+        for (var item of items) {
+          var entry = item.webkitGetAsEntry && item.webkitGetAsEntry();
+          if (entry) records.push.apply(records, await collectDroppedEntry(entry));
+        }
+        if (!records.length) records = Array.prototype.map.call(event.dataTransfer.files || [], function(file) {
+          return { path: file.webkitRelativePath || file.name, file: file };
+        });
+        startLocalGame(records);
+      } catch (error) {
+        console.error('[Local game files] Could not read dropped folder:', error);
+        status.textContent = 'Could not read that folder. Try Choose HTML5 folder instead.';
+      }
+    });
+
+    async function startGame(localFiles) {
+      if (gameLaunchStarted) return;
+      gameLaunchStarted = true;
+      if (localFiles) window.localGameFiles = localFiles;
+      document.getElementById('gameFileLoader').style.display = 'none';
       var statusPanel = document.getElementById('compilingmessage');
       var status = document.getElementById('downloadProgressLabel');
-      var assetRoot = 'https://raw.githubusercontent.com/MasterPDiddy9/ProjectHNAR-HTML5/main/';
+      var assetRoot = remoteAssetRoot;
 
       async function getText(path) {
+        if (window.localGameFiles) {
+          var localFile = findLocalGameFile(path);
+          if (!localFile) throw new Error('Could not find ' + path + ' in the selected game folder.');
+          return localFile.text();
+        }
         var response = await fetch(new URL(path, assetRoot));
         if (!response.ok) throw new Error('Could not load ' + path + ' (HTTP ' + response.status + ').');
         return response.text();
@@ -242,6 +448,12 @@
         css = css.replace(/url\(([^)]+)\)/gi, function(match, value) {
           value = value.trim().replace(/^['"]|['"]$/g, '');
           if (/^(data:|https?:|\/\/|#)/i.test(value)) return match;
+          if (window.localGameFiles) {
+            var localCssUrl = new URL(value, new URL(path, 'https://projecthnar.local/'));
+            var localFile = findLocalGameFile(localCssUrl.pathname);
+            if (!localFile) throw new Error('Missing local style file: ' + localCssUrl.pathname);
+            return "url('" + localObjectUrl(localFile) + "')";
+          }
           return "url('" + new URL(value, cssUrl).href + "')";
         });
         var style = document.createElement('style');
@@ -250,7 +462,7 @@
       }
 
       statusPanel.style.display = 'block';
-      status.textContent = 'Connecting to the game files on GitHub...';
+      status.textContent = localFiles ? 'Preparing local game files…' : 'Connecting to the game files on GitHub...';
       try {
         await injectStyle('bootstrap/css/bootstrap.min.css');
         await injectStyle('ProjectHNAR1-HTML5-Shipping.css');
@@ -262,15 +474,18 @@
         if (!runtime.includes(fileProtocolCheck)) throw new Error('The UE4 loader changed; this launcher needs an update.');
         runtime = runtime.replace(fileProtocolCheck, 'var isFileProtocol = false;');
 
-        // Keep the save callbacks registered above when the UE4 loader initializes Module.
         if (!runtime.includes('var Module = {')) throw new Error('The UE4 module initializer changed; this launcher needs an update.');
         runtime = runtime.replace('var Module = {', 'var Module = Object.assign(window.Module || {}, {');
         var moduleInitEnd = /(UE4_indexedDBVersion:\s*[^,\n]+,[^\n]*\n)\};/;
         if (!moduleInitEnd.test(runtime)) throw new Error('The UE4 module initializer changed; this launcher needs an update.');
         runtime = runtime.replace(moduleInitEnd, '$1});');
 
-        // This build's data archive exceeds GitHub's per-file limit, so fetch
-        // the numbered chunks and decompress them before UE4 slices the package.
+        var indexedDBFlag = 'var enableReadFromIndexedDB = (location.search.indexOf(\'noidbread\') == -1);';
+        if (window.localGameFiles) {
+          if (!runtime.includes(indexedDBFlag)) throw new Error('The UE4 cache setting changed; this launcher needs an update.');
+          runtime = runtime.replace(indexedDBFlag, 'var enableReadFromIndexedDB = window.localGameFiles ? false : (location.search.indexOf(\'noidbread\') == -1);');
+        }
+
         var downloadStart = 'function download(url, responseType) {';
         if (!runtime.includes(downloadStart)) throw new Error('The UE4 data downloader changed; this launcher needs an update.');
         var xhrOpenLine = "xhr.open('GET', url, true);";
@@ -278,6 +493,10 @@
         runtime = runtime.replace(xhrOpenLine, "xhr.open('GET', url + (url.indexOf('?') === -1 ? '?v=build-20261030-rev2' : '&v=build-20261030-rev2'), true);");
         var splitDataDownload = [
           downloadStart,
+          "\tif (window.localGameFiles) {",
+          "\t\tif (/ProjectHNAR1-HTML5-Shipping\\.data\\.gz(?:[?#]|$)/.test(url)) return window.loadLocalGameData(url, responseType);",
+          "\t\treturn window.loadLocalGameAsset(url, responseType);",
+          "\t}",
           "\tif (/ProjectHNAR1-HTML5-Shipping\\.data\\.gz(?:[?#]|$)/.test(url)) {",
           "\t\treturn (async function() {",
           "\t\t\tif (typeof DecompressionStream !== 'function') throw new Error('This browser does not support gzip decompression for split game data.');",
@@ -311,8 +530,11 @@
       } catch (error) {
         console.error(error);
         status.textContent = 'Could not start the game: ' + error.message;
+        document.getElementById('gameFileLoader').style.display = 'block';
+        document.getElementById('localGameStatus').textContent = error.message;
+        gameLaunchStarted = false;
       }
-    })();
+    }
   </script>
 </body>
 </html>

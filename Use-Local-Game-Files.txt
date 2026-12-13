@@ -1,0 +1,17 @@
+Project HNAR: play from files on your computer
+
+Files included here:
+- PlayGame.html: launcher with folder drop and folder picker.
+- AutoUpdate.html: opens PlayGame.html in this same folder.
+
+To start without downloading the game through the web:
+1. Keep PlayGame.html and AutoUpdate.html together in a folder such as Downloads.
+2. Double-click PlayGame.html (or AutoUpdate.html).
+3. Drag the complete HTML5 build folder onto the drop area, or click Choose HTML5 folder and select it.
+   The folder is usually named HTML5 and contains ProjectHNAR1-HTML5-Shipping.data.gz,
+   ProjectHNAR1-HTML5-Shipping.data.js.gz, ProjectHNAR1-HTML5-Shipping.UE4.js,
+   ProjectHNAR-HTML5-Shipping.js.gz, ProjectHNAR-HTML5-Shipping.wasm.gz, and Utility.js.gz.
+4. Wait for the local files to load. The first startup can take a while.
+
+The HTML5 folder does not need to be uploaded to GitHub for local play. The game data file is very large,
+so use the folder directly instead of making a ZIP. Choose Load from GitHub when you want the web-hosted build.
