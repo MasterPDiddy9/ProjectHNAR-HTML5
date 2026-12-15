@@ -262,6 +262,7 @@
       var target = normalizeLocalPath(path);
       var candidates = [target];
       if (target === 'projecthnar-html5-shipping.ue4.js') candidates.push('projecthnar1-html5-shipping.ue4.js');
+      if (target === 'projecthnar1-html5-shipping.ue4.js') candidates.push('projecthnar-html5-shipping.ue4.js');
       var slash = target.lastIndexOf('/');
       if (slash !== -1) candidates.push(target.slice(slash + 1));
       for (var c = 0; c < candidates.length; c++) {
