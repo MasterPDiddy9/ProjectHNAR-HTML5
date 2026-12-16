@@ -452,7 +452,7 @@
           if (window.localGameFiles) {
             var localCssUrl = new URL(value, new URL(path, 'https://projecthnar.local/'));
             var localFile = findLocalGameFile(localCssUrl.pathname);
-            if (!localFile && /\.eot$/i.test(localCssUrl.pathname)) return "url('data:application/octet-stream;base64,AA==')";
+            if (!localFile && (/\.eot$/i.test(localCssUrl.pathname) || /glyphicons-halflings-regular\.svg$/i.test(localCssUrl.pathname))) return "url('data:application/octet-stream;base64,AA==')";
             if (!localFile) throw new Error('Missing local style file: ' + localCssUrl.pathname);
             return "url('" + localObjectUrl(localFile) + "')";
           }
